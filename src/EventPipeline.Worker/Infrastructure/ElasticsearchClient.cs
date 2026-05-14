@@ -1,6 +1,7 @@
+using System.Net;
+using System.Net.Http.Json;
 using EventPipeline.Worker.Models;
 using Microsoft.Extensions.Options;
-using Nest;
 
 namespace EventPipeline.Worker.Infrastructure;
 
@@ -10,34 +11,21 @@ public interface IElasticsearchClient
     Task DeleteAsync(long orderId, CancellationToken ct);
 }
 
-public class ElasticsearchClient : IElasticsearchClient
+public class ElasticsearchClient(HttpClient httpClient, IOptions<ElasticsearchOptions> options)
+    : IElasticsearchClient
 {
-    private readonly IElasticClient _nestClient;
-    private readonly string _index;
-
-    public ElasticsearchClient(IOptions<ElasticsearchOptions> options)
-    {
-        var settings = new ConnectionSettings(new Uri(options.Value.Uri))
-            .DefaultIndex(options.Value.Index);
-        _nestClient = new Nest.ElasticClient(settings);
-        _index = options.Value.Index;
-    }
+    private readonly string _index = options.Value.Index;
 
     public async Task UpsertAsync(OrderSnapshot order, CancellationToken ct)
     {
-        var response = await _nestClient.IndexAsync(
-            order, i => i.Id(order.Id).Index(_index), ct);
-        if (!response.IsValid)
-            throw new InvalidOperationException(
-                $"Elasticsearch upsert failed: {response.DebugInformation}");
+        var response = await httpClient.PutAsJsonAsync($"{_index}/_doc/{order.Id}", order, ct);
+        response.EnsureSuccessStatusCode();
     }
 
     public async Task DeleteAsync(long orderId, CancellationToken ct)
     {
-        var response = await _nestClient.DeleteAsync<OrderSnapshot>(
-            orderId, d => d.Index(_index), ct);
-        if (!response.IsValid && response.Result != Result.NotFound)
-            throw new InvalidOperationException(
-                $"Elasticsearch delete failed: {response.DebugInformation}");
+        var response = await httpClient.DeleteAsync($"{_index}/_doc/{orderId}", ct);
+        if (response.StatusCode != HttpStatusCode.NotFound)
+            response.EnsureSuccessStatusCode();
     }
 }
